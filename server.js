@@ -78,7 +78,7 @@ function readFileContents(filePath) {
 
 function sendToClaude(message) {
   return new Promise((resolve, reject) => {
-    const args = ["-p", message];
+    const args = ["-p", message, "--dangerously-skip-permissions"];
     if (conversationStarted) {
       args.push("--continue");
     } else {

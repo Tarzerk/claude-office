@@ -41,7 +41,8 @@ const C = {
 
 // ── State ───────────────────────────────────────────────
 
-let workerState = "idle"; // idle, thinking, talking
+// States: idle, thinking, coding, asking, talking
+let workerState = "idle";
 let thinkingFrame = 0;
 let thinkingTimer = 0;
 let speechText = "";
@@ -50,7 +51,7 @@ let speechScroll = 0;
 let speechTimer = 0;
 let animFrame = 0;
 let animTimer = 0;
-let idleBob = 0;
+let codingTimer = 0;
 
 // ── Drawing helpers ─────────────────────────────────────
 
@@ -119,8 +120,26 @@ function drawDesk(tx, ty) {
 
   // Monitor
   rect(tx + 10, ty, 12, 8, C.monitor);
-  const screenColor = workerState === "idle" ? C.monitorScreen : (animFrame % 2 === 0 ? C.monitorScreen : "#3ab88a");
-  rect(tx + 11, ty + 1, 10, 6, screenColor);
+
+  // Monitor screen - changes based on state
+  if (workerState === "coding") {
+    // Scrolling code effect on monitor
+    rect(tx + 11, ty + 1, 10, 6, "#1a2a1a");
+    const codeColors = ["#4ecca3", "#3ab88a", "#8be9c9", "#2a9d6e"];
+    for (let row = 0; row < 5; row++) {
+      const offset = (codingTimer + row * 3) % 10;
+      const w = 2 + ((row * 7 + offset) % 6);
+      const indent = (row % 3) * 2;
+      ctx.fillStyle = codeColors[row % codeColors.length];
+      ctx.fillRect((tx + 12 + indent) * SCALE, (ty + 1.5 + row) * SCALE, w * SCALE, 0.8 * SCALE);
+    }
+  } else if (workerState === "thinking") {
+    const screenColor = animFrame % 2 === 0 ? C.monitorScreen : "#3ab88a";
+    rect(tx + 11, ty + 1, 10, 6, screenColor);
+  } else {
+    rect(tx + 11, ty + 1, 10, 6, C.monitorScreen);
+  }
+
   // Monitor stand
   rect(tx + 14, ty + 8, 4, 1, C.monitor);
 
@@ -172,7 +191,9 @@ function drawCoffeeMug(tx, ty) {
 // ── Worker character ────────────────────────────────────
 
 function drawWorkerSitting(tx, ty) {
-  const bob = workerState === "thinking" ? Math.sin(thinkingTimer * 0.1) * 0.5 : 0;
+  const isCoding = workerState === "coding";
+  const isThinking = workerState === "thinking";
+  const bob = (isThinking || isCoding) ? Math.sin(thinkingTimer * 0.1) * 0.5 : 0;
   const by = Math.round(bob);
 
   // Legs (sitting, stretched forward)
@@ -188,8 +209,20 @@ function drawWorkerSitting(tx, ty) {
   rect(tx, ty + 7 + by, 2, 6, C.shirt);
   rect(tx + 12, ty + 7 + by, 2, 6, C.shirt);
 
-  // Hands - typing animation
-  if (workerState === "thinking" && animFrame % 2 === 0) {
+  // Hands - fast typing when coding, slow when thinking
+  if (isCoding) {
+    // Fast typing - hands alternate rapidly
+    if (animFrame % 3 === 0) {
+      rect(tx - 1, ty + 12 + by, 3, 2, C.skin);
+      rect(tx + 13, ty + 13 + by, 3, 2, C.skin);
+    } else if (animFrame % 3 === 1) {
+      rect(tx, ty + 13 + by, 3, 2, C.skin);
+      rect(tx + 12, ty + 12 + by, 3, 2, C.skin);
+    } else {
+      rect(tx - 1, ty + 13 + by, 3, 2, C.skin);
+      rect(tx + 13, ty + 12 + by, 3, 2, C.skin);
+    }
+  } else if (isThinking && animFrame % 2 === 0) {
     rect(tx - 1, ty + 12 + by, 3, 2, C.skin);
     rect(tx + 12, ty + 13 + by, 3, 2, C.skin);
   } else {
@@ -215,7 +248,6 @@ function drawWorkerSitting(tx, ty) {
 
   // Mouth
   if (workerState === "talking") {
-    // Talking mouth
     if (animFrame % 4 < 2) {
       rect(tx + 6, ty + 4 + by, 2, 1, "#c0775a");
     } else {
@@ -224,10 +256,49 @@ function drawWorkerSitting(tx, ty) {
   }
 }
 
-// ── Thought / Speech bubbles ────────────────────────────
+// Worker facing forward (for asking questions)
+function drawWorkerFacing(tx, ty) {
+  const bob = Math.sin(animTimer * 0.06) * 0.5;
+  const by = Math.round(bob);
+
+  // Legs
+  rect(tx + 2, ty + 14, 4, 3, C.pants);
+  rect(tx + 8, ty + 14, 4, 3, C.pants);
+  // Shoes
+  rect(tx + 1, ty + 17, 5, 2, C.shoe);
+  rect(tx + 8, ty + 17, 5, 2, C.shoe);
+
+  // Body
+  rect(tx + 2, ty + 6 + by, 10, 8, C.shirt);
+
+  // Left arm normal
+  rect(tx, ty + 7 + by, 2, 6, C.shirt);
+  rect(tx, ty + 13 + by, 2, 2, C.skin);
+
+  // Right arm raised
+  rect(tx + 12, ty + 7 + by, 2, 3, C.shirt);
+  rect(tx + 13, ty + 4 + by, 2, 4, C.shirt);
+  rect(tx + 14, ty + 2 + by, 2, 3, C.skin); // raised hand
+
+  // Head - facing forward (wider face)
+  rect(tx + 2, ty + by, 10, 7, C.skin);
+  // Hair
+  rect(tx + 2, ty - 1 + by, 10, 3, C.hair);
+  rect(tx + 1, ty + by, 2, 3, C.hair);
+  rect(tx + 11, ty + by, 2, 3, C.hair);
+  // Eyes - facing us
+  rect(tx + 4, ty + 3 + by, 2, 2, "#fff");
+  rect(tx + 8, ty + 3 + by, 2, 2, "#fff");
+  pixel(tx + 5, ty + 3 + by, "#333");
+  pixel(tx + 9, ty + 3 + by, "#333");
+  // Mouth - slightly open
+  rect(tx + 6, ty + 5 + by, 2, 1, "#c0775a");
+}
+
+// ── Thought / Speech / Question bubbles ─────────────────
 
 function drawThinkingBubble(tx, ty) {
-  const dots = ((thinkingFrame % 12) / 4) | 0; // 0, 1, 2
+  const dots = ((thinkingFrame % 12) / 4) | 0;
 
   // Small circles leading to thought
   pixel(tx + 8, ty - 6, C.thought);
@@ -245,6 +316,56 @@ function drawThinkingBubble(tx, ty) {
   }
 }
 
+function drawCodingBubble(tx, ty) {
+  // Small gear/code icon bubble
+  const bx = tx - 2;
+  const by = ty - 24;
+  roundRect(bx * SCALE, by * SCALE, 36 * SCALE, 14 * SCALE, 4 * SCALE, C.bubble);
+
+  // Pointer
+  ctx.fillStyle = C.bubble;
+  ctx.beginPath();
+  ctx.moveTo((tx + 4) * SCALE, (by + 14) * SCALE);
+  ctx.lineTo((tx + 12) * SCALE, (by + 14) * SCALE);
+  ctx.lineTo((tx + 8) * SCALE, (by + 18) * SCALE);
+  ctx.fill();
+
+  // Code brackets < / >
+  ctx.fillStyle = "#4ecca3";
+  ctx.font = `bold ${12 * SCALE}px "Courier New", monospace`;
+  ctx.textBaseline = "top";
+  ctx.fillText("</>", (bx + 6) * SCALE, (by + 2) * SCALE);
+
+  // Animated dots to show progress
+  const dots = ((codingTimer % 12) / 4) | 0;
+  ctx.fillStyle = "#999";
+  let dotStr = "";
+  for (let i = 0; i <= dots; i++) dotStr += ".";
+  ctx.font = `${10 * SCALE}px "Courier New", monospace`;
+  ctx.fillText(dotStr, (bx + 24) * SCALE, (by + 4) * SCALE);
+}
+
+function drawQuestionBubble(tx, ty) {
+  // Question mark bubble above the raised hand
+  const bx = tx + 8;
+  const by = ty - 20;
+  roundRect(bx * SCALE, by * SCALE, 18 * SCALE, 16 * SCALE, 4 * SCALE, "#fff3cd");
+
+  // Pointer
+  ctx.fillStyle = "#fff3cd";
+  ctx.beginPath();
+  ctx.moveTo((bx + 5) * SCALE, (by + 16) * SCALE);
+  ctx.lineTo((bx + 13) * SCALE, (by + 16) * SCALE);
+  ctx.lineTo((bx + 9) * SCALE, (by + 20) * SCALE);
+  ctx.fill();
+
+  // Big question mark
+  ctx.fillStyle = "#e67e22";
+  ctx.font = `bold ${14 * SCALE}px "Courier New", monospace`;
+  ctx.textBaseline = "top";
+  ctx.fillText("?", (bx + 5) * SCALE, (by + 1) * SCALE);
+}
+
 function drawSpeechBubble(tx, ty, lines) {
   if (!lines.length) return;
 
@@ -254,9 +375,12 @@ function drawSpeechBubble(tx, ty, lines) {
   const padX = 8;
   const padY = 6;
   const bubW = maxChars * charW + padX * 2;
-  const maxLines = 5;
-  const displayLines = lines.slice(0, maxLines);
-  const bubH = displayLines.length * lineH + padY * 2 + (lines.length > maxLines ? 10 : 0);
+  const maxLines = 8;
+  const maxScroll = Math.max(0, lines.length - maxLines);
+  speechScroll = Math.min(speechScroll, maxScroll);
+  const displayLines = lines.slice(speechScroll, speechScroll + maxLines);
+  const hasMore = lines.length > maxLines;
+  const bubH = displayLines.length * lineH + padY * 2 + (hasMore ? 12 : 0);
 
   const bx = tx - bubW / 2 + 8;
   const by = ty - bubH - 20;
@@ -280,10 +404,12 @@ function drawSpeechBubble(tx, ty, lines) {
     ctx.fillText(displayLines[i], (bx + padX) * SCALE, (by + padY + i * lineH) * SCALE);
   }
 
-  // "..." if truncated
-  if (lines.length > maxLines) {
+  // Scroll indicators
+  if (hasMore) {
     ctx.fillStyle = "#999";
-    ctx.fillText("...", (bx + padX) * SCALE, (by + padY + maxLines * lineH) * SCALE);
+    const indicatorY = by + padY + displayLines.length * lineH;
+    const scrollInfo = `▲▼ scroll (${speechScroll + 1}-${speechScroll + displayLines.length}/${lines.length})`;
+    ctx.fillText(scrollInfo, (bx + padX) * SCALE, indicatorY * SCALE);
   }
 }
 
@@ -305,7 +431,6 @@ function roundRect(x, y, w, h, r, color) {
 // ── Second worker (idle) ────────────────────────────────
 
 function drawIdleWorker(tx, ty) {
-  // Standing idle worker at another desk
   const bob = Math.sin(animTimer * 0.03 + 2) * 0.5;
   const by = Math.round(bob);
 
@@ -332,6 +457,24 @@ function drawIdleWorker(tx, ty) {
   // Eyes
   pixel(tx + 5, ty + 3 + by, "#333");
   pixel(tx + 8, ty + 3 + by, "#333");
+}
+
+// ── State detection ─────────────────────────────────────
+
+const CODE_PATTERNS = /```|edited|created|wrote to|modified|writing to|moving|renaming|deleted/i;
+const QUESTION_PATTERNS = /\?\s*$|\?\n|could you|should I|would you like|do you want|what would|which (one|option)|can you (confirm|clarify|approve|tell me)|let me know|your (preference|thoughts)/i;
+
+function detectStateFromText(text) {
+  // Check the latest chunk of text for patterns
+  // Questions take priority since they need user action
+  const lastPart = text.slice(-200);
+  if (QUESTION_PATTERNS.test(lastPart)) {
+    return "asking";
+  }
+  if (CODE_PATTERNS.test(text)) {
+    return "coding";
+  }
+  return "talking";
 }
 
 // ── Main draw ───────────────────────────────────────────
@@ -367,14 +510,25 @@ function draw() {
   drawDesk(DESK_X, DESK_Y);
   drawChair(CHAIR_X, CHAIR_Y);
   drawCoffeeMug(DESK_X + 26, DESK_Y + 8);
-  drawWorkerSitting(WORKER_X, WORKER_Y);
 
-  // Bubbles
+  // Draw worker based on state
+  if (workerState === "asking") {
+    drawWorkerFacing(WORKER_X, WORKER_Y);
+  } else {
+    drawWorkerSitting(WORKER_X, WORKER_Y);
+  }
+
+  // Bubbles based on state
   if (workerState === "thinking") {
     drawThinkingBubble(WORKER_X, WORKER_Y);
+  } else if (workerState === "coding") {
+    drawCodingBubble(WORKER_X, WORKER_Y);
+  } else if (workerState === "asking") {
+    drawQuestionBubble(WORKER_X, WORKER_Y);
   } else if (workerState === "talking" && speechLines.length) {
     drawSpeechBubble(WORKER_X, WORKER_Y, speechLines);
   }
+  // idle = no bubble
 }
 
 // ── Animation loop ──────────────────────────────────────
@@ -386,6 +540,11 @@ function update() {
   if (workerState === "thinking") {
     thinkingTimer++;
     if (thinkingTimer % 4 === 0) thinkingFrame++;
+  }
+
+  if (workerState === "coding") {
+    codingTimer++;
+    thinkingTimer++; // for bob animation
   }
 
   if (workerState === "talking") {
@@ -447,6 +606,7 @@ function setTalking(text) {
   workerState = "talking";
   speechText = text;
   speechLines = wrapText(text, 30);
+  speechScroll = 0;
   speechTimer = 0;
 }
 
@@ -477,18 +637,21 @@ ws.addEventListener("message", (e) => {
       workerState = "thinking";
       thinkingTimer = 0;
       thinkingFrame = 0;
+      codingTimer = 0;
       break;
 
     case "chunk":
       currentResponse += msg.text;
       // Update speech bubble with latest
       speechLines = wrapText(currentResponse, 30);
-      if (workerState === "thinking") {
-        workerState = "talking";
-      }
+
+      // Detect what the worker is doing from the response content
+      const detected = detectStateFromText(currentResponse);
+      workerState = detected;
       break;
 
     case "done":
+      // Final state: show speech bubble with full response
       setTalking(currentResponse || msg.response);
       addMessage("msg-claude", `Claude > ${currentResponse || msg.response}`);
       sendBtn.disabled = false;
@@ -534,18 +697,32 @@ restartBtn.addEventListener("click", () => {
 });
 chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") send();
-  if (e.key === "Escape" && workerState === "thinking") {
+  if (e.key === "Escape" && workerState !== "idle") {
     ws.send(JSON.stringify({ type: "cancel" }));
   }
 });
 
 // Clicking office dismisses speech bubble
 canvas.addEventListener("click", () => {
-  if (workerState === "talking") {
+  if (workerState === "talking" || workerState === "asking") {
     workerState = "idle";
     speechLines = [];
+    speechScroll = 0;
   }
 });
+
+// Scroll speech bubble with mouse wheel
+canvas.addEventListener("wheel", (e) => {
+  if (workerState === "talking" && speechLines.length > 8) {
+    e.preventDefault();
+    const maxScroll = speechLines.length - 8;
+    if (e.deltaY > 0) {
+      speechScroll = Math.min(speechScroll + 2, maxScroll);
+    } else {
+      speechScroll = Math.max(speechScroll - 2, 0);
+    }
+  }
+}, { passive: false });
 
 // ── Start ───────────────────────────────────────────────
 
