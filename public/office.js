@@ -409,6 +409,7 @@ const chatInput = document.getElementById("chat-input");
 const sendBtn = document.getElementById("send-btn");
 const statusCwd = document.getElementById("status-cwd");
 const statusSession = document.getElementById("status-session");
+const restartBtn = document.getElementById("restart-btn");
 
 let currentResponse = "";
 
@@ -527,6 +528,10 @@ ws.addEventListener("close", () => {
 // ── Input handling ──────────────────────────────────────
 
 sendBtn.addEventListener("click", send);
+restartBtn.addEventListener("click", () => {
+  ws.send(JSON.stringify({ type: "chat", text: "/clear" }));
+  messagesDiv.innerHTML = "";
+});
 chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") send();
   if (e.key === "Escape" && workerState === "thinking") {

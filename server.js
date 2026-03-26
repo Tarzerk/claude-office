@@ -5,15 +5,16 @@ const fs = require("fs");
 const path = require("path");
 const { spawn, execSync } = require("child_process");
 const { WebSocketServer } = require("ws");
-const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3456;
 const PUBLIC = path.join(__dirname, "public");
 const CWD = process.cwd();
 
-let sessionId = crypto.randomUUID();
 let activeChild = null;
 let contextSent = false;
+let conversationStarted = false;
+let messageQueue = [];
+let processing = false;
 
 // ── Static file server ──────────────────────────────────
 
@@ -77,9 +78,15 @@ function readFileContents(filePath) {
 
 function sendToClaude(message) {
   return new Promise((resolve, reject) => {
-    const args = ["-p", message, "--session-id", sessionId];
+    const args = ["-p", message];
+    if (conversationStarted) {
+      args.push("--continue");
+    } else {
+      conversationStarted = true;
+    }
 
     const child = spawn("claude", args, {
+      cwd: CWD,
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -113,13 +120,31 @@ function sendToClaude(message) {
   });
 }
 
+async function processQueue() {
+  if (processing || messageQueue.length === 0) return;
+  processing = true;
+
+  const { fullMessage, originalText } = messageQueue.shift();
+  broadcast({ type: "thinking", question: originalText });
+
+  try {
+    const response = await sendToClaude(fullMessage);
+    broadcast({ type: "done", response });
+  } catch (e) {
+    broadcast({ type: "error", message: e.message });
+  }
+
+  processing = false;
+  processQueue();
+}
+
 wss.on("connection", (ws) => {
   // Send initial state
   ws.send(JSON.stringify({
     type: "init",
     cwd: CWD,
     files: getDirectoryListing(),
-    session: sessionId.slice(0, 8),
+    session: "new",
   }));
 
   ws.on("message", async (raw) => {
@@ -144,9 +169,10 @@ wss.on("connection", (ws) => {
 
       // Handle /clear
       if (message === "/clear") {
-        sessionId = crypto.randomUUID();
         contextSent = false;
-        broadcast({ type: "cleared", session: sessionId.slice(0, 8) });
+        conversationStarted = false;
+        messageQueue = [];
+        broadcast({ type: "cleared", session: "new" });
         return;
       }
 
@@ -158,14 +184,8 @@ wss.on("connection", (ws) => {
         contextSent = true;
       }
 
-      broadcast({ type: "thinking", question: msg.text });
-
-      try {
-        const response = await sendToClaude(fullMessage);
-        broadcast({ type: "done", response });
-      } catch (e) {
-        broadcast({ type: "error", message: e.message });
-      }
+      messageQueue.push({ fullMessage, originalText: msg.text });
+      processQueue();
     }
 
     if (msg.type === "cancel") {
