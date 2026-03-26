@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Office</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="office-container">
+    <canvas id="office"></canvas>
+  </div>
+
+  <div id="chat-panel">
+    <div id="status-bar">
+      <span id="status-cwd">...</span>
+      <span id="status-session">...</span>
+    </div>
+    <div id="chat-messages"></div>
+    <div id="chat-input-row">
+      <input id="chat-input" type="text" placeholder="Ask Claude something..." autocomplete="off" />
+      <button id="send-btn">Send</button>
+    </div>
+  </div>
+
+  <script src="office.js"></script>
+</body>
+</html>

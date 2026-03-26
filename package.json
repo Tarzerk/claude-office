@@ -1,0 +1,36 @@
+{
+  "name": "claude-office",
+  "version": "1.0.0",
+  "description": "Pixel-art office UI for chatting with Claude using your Claude Code subscription",
+  "bin": {
+    "claude-office": "server.js"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "claude",
+    "pixel-art",
+    "chat",
+    "ai",
+    "anthropic",
+    "office"
+  ],
+  "author": "Tarzerk",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tarzerk/claude-office.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Tarzerk/claude-office/issues"
+  },
+  "homepage": "https://github.com/Tarzerk/claude-office#readme",
+  "dependencies": {
+    "ws": "^8.20.0"
+  }
+}
