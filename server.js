@@ -2,6 +2,7 @@
 
 const http = require("http");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawn, execSync } = require("child_process");
 const { WebSocketServer } = require("ws");
@@ -10,11 +11,22 @@ const PORT = process.env.PORT || 3456;
 const PUBLIC = path.join(__dirname, "public");
 const CWD = process.cwd();
 
+// ── Main worker state ──────────────────────────────────
+
 let activeChild = null;
 let contextSent = false;
 let conversationStarted = false;
 let messageQueue = [];
 let processing = false;
+
+// ── Subagent state ─────────────────────────────────────
+
+let subagentDir = null;
+let subagentChild = null;
+let subagentContextSent = false;
+let subagentStarted = false;
+let subagentQueue = [];
+let subagentProcessing = false;
 
 // ── Static file server ──────────────────────────────────
 
@@ -76,6 +88,8 @@ function readFileContents(filePath) {
   }
 }
 
+// ── Main worker ─────────────────────────────────────────
+
 function sendToClaude(message) {
   return new Promise((resolve, reject) => {
     const args = ["-p", message, "--dangerously-skip-permissions"];
@@ -97,7 +111,7 @@ function sendToClaude(message) {
     child.stdout.on("data", (chunk) => {
       const text = chunk.toString();
       output += text;
-      broadcast({ type: "chunk", text });
+      broadcast({ type: "chunk", text, agent: "main" });
     });
 
     child.stderr.on("data", (chunk) => {
@@ -125,26 +139,118 @@ async function processQueue() {
   processing = true;
 
   const { fullMessage, originalText } = messageQueue.shift();
-  broadcast({ type: "thinking", question: originalText });
+  broadcast({ type: "thinking", agent: "main", question: originalText });
 
   try {
     const response = await sendToClaude(fullMessage);
-    broadcast({ type: "done", response });
+    broadcast({ type: "done", response, agent: "main" });
   } catch (e) {
-    broadcast({ type: "error", message: e.message });
+    broadcast({ type: "error", message: e.message, agent: "main" });
   }
 
   processing = false;
   processQueue();
 }
 
+// ── Subagent ────────────────────────────────────────────
+
+function createSubagentDir() {
+  subagentDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-office-sub-"));
+  subagentContextSent = false;
+  subagentStarted = false;
+  subagentQueue = [];
+  subagentProcessing = false;
+}
+
+function cleanupSubagentDir() {
+  if (subagentDir) {
+    try { fs.rmSync(subagentDir, { recursive: true, force: true }); } catch {}
+    subagentDir = null;
+  }
+}
+
+function sendToSubagent(message) {
+  return new Promise((resolve, reject) => {
+    const args = ["-p", message, "--dangerously-skip-permissions"];
+    if (subagentStarted) {
+      args.push("--continue");
+    } else {
+      subagentStarted = true;
+    }
+
+    const child = spawn("claude", args, {
+      cwd: subagentDir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    subagentChild = child;
+    let output = "";
+    let errOutput = "";
+
+    child.stdout.on("data", (chunk) => {
+      const text = chunk.toString();
+      output += text;
+      broadcast({ type: "chunk", text, agent: "sub" });
+    });
+
+    child.stderr.on("data", (chunk) => {
+      errOutput += chunk.toString();
+    });
+
+    child.on("close", (code) => {
+      subagentChild = null;
+      if (code === 0) {
+        const taskComplete = /\[TASK COMPLETE\]/i.test(output);
+        resolve({ output, taskComplete });
+      } else {
+        reject(new Error(errOutput || `claude exited with code ${code}`));
+      }
+    });
+
+    child.on("error", (err) => {
+      subagentChild = null;
+      reject(err);
+    });
+  });
+}
+
+async function processSubagentQueue() {
+  if (subagentProcessing || subagentQueue.length === 0) return;
+  subagentProcessing = true;
+
+  const { fullMessage, originalText } = subagentQueue.shift();
+  broadcast({ type: "thinking", agent: "sub", question: originalText });
+
+  try {
+    const { output, taskComplete } = await sendToSubagent(fullMessage);
+    broadcast({ type: "done", response: output, agent: "sub", taskComplete });
+    if (taskComplete) {
+      // Small delay then trigger leave
+      setTimeout(() => {
+        broadcast({ type: "sub-state", state: "leaving" });
+        setTimeout(() => {
+          cleanupSubagentDir();
+          broadcast({ type: "sub-state", state: "left" });
+        }, 2000);
+      }, 1500);
+    }
+  } catch (e) {
+    broadcast({ type: "error", message: e.message, agent: "sub" });
+  }
+
+  subagentProcessing = false;
+  processSubagentQueue();
+}
+
+// ── Connection handling ─────────────────────────────────
+
 wss.on("connection", (ws) => {
-  // Send initial state
   ws.send(JSON.stringify({
     type: "init",
     cwd: CWD,
     files: getDirectoryListing(),
     session: "new",
+    subActive: !!subagentDir,
   }));
 
   ws.on("message", async (raw) => {
@@ -155,7 +261,37 @@ wss.on("connection", (ws) => {
       return;
     }
 
+    // Summon subagent
+    if (msg.type === "summon-sub") {
+      if (!subagentDir) {
+        createSubagentDir();
+      }
+      broadcast({ type: "sub-state", state: "arriving" });
+      setTimeout(() => {
+        broadcast({ type: "sub-state", state: "arrived" });
+      }, 2000);
+      return;
+    }
+
+    // Dismiss subagent
+    if (msg.type === "dismiss-sub") {
+      if (subagentChild) {
+        subagentChild.kill("SIGTERM");
+        subagentChild = null;
+      }
+      subagentQueue = [];
+      subagentProcessing = false;
+      broadcast({ type: "sub-state", state: "leaving" });
+      setTimeout(() => {
+        cleanupSubagentDir();
+        broadcast({ type: "sub-state", state: "left" });
+      }, 2000);
+      return;
+    }
+
+    // Chat messages
     if (msg.type === "chat") {
+      const agent = msg.agent || "main";
       let message = msg.text.trim();
       if (!message) return;
 
@@ -169,30 +305,52 @@ wss.on("connection", (ws) => {
 
       // Handle /clear
       if (message === "/clear") {
-        contextSent = false;
-        conversationStarted = false;
-        messageQueue = [];
-        broadcast({ type: "cleared", session: "new" });
+        if (agent === "main") {
+          contextSent = false;
+          conversationStarted = false;
+          messageQueue = [];
+          broadcast({ type: "cleared", session: "new", agent: "main" });
+        } else {
+          if (subagentDir) cleanupSubagentDir();
+          createSubagentDir();
+          broadcast({ type: "cleared", session: "new", agent: "sub" });
+        }
         return;
       }
 
-      // Prepend context on first message
-      let fullMessage = message;
-      if (!contextSent) {
-        const listing = getDirectoryListing();
-        fullMessage = `[Context: You are in: ${CWD}\nFiles: ${listing}]\n\n${message}`;
-        contextSent = true;
+      if (agent === "sub" && subagentDir) {
+        // Route to subagent
+        let fullMessage = message;
+        if (!subagentContextSent) {
+          const listing = getDirectoryListing();
+          fullMessage = `[Context: You are a helper assistant in an office. The project directory is: ${CWD}\nFiles: ${listing}\nComplete the task you are given. When you are fully done with the task, include [TASK COMPLETE] at the very end of your final response.]\n\n${message}`;
+          subagentContextSent = true;
+        }
+        subagentQueue.push({ fullMessage, originalText: msg.text });
+        processSubagentQueue();
+      } else {
+        // Route to main worker
+        let fullMessage = message;
+        if (!contextSent) {
+          const listing = getDirectoryListing();
+          fullMessage = `[Context: You are in: ${CWD}\nFiles: ${listing}]\n\n${message}`;
+          contextSent = true;
+        }
+        messageQueue.push({ fullMessage, originalText: msg.text });
+        processQueue();
       }
-
-      messageQueue.push({ fullMessage, originalText: msg.text });
-      processQueue();
     }
 
     if (msg.type === "cancel") {
-      if (activeChild) {
+      const agent = msg.agent || "main";
+      if (agent === "main" && activeChild) {
         activeChild.kill("SIGTERM");
         activeChild = null;
-        broadcast({ type: "cancelled" });
+        broadcast({ type: "cancelled", agent: "main" });
+      } else if (agent === "sub" && subagentChild) {
+        subagentChild.kill("SIGTERM");
+        subagentChild = null;
+        broadcast({ type: "cancelled", agent: "sub" });
       }
     }
   });
@@ -200,7 +358,6 @@ wss.on("connection", (ws) => {
 
 // ── Start ───────────────────────────────────────────────
 
-// Check claude is available
 try {
   execSync("which claude 2>/dev/null");
 } catch {

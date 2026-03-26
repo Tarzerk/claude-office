@@ -51,6 +51,10 @@ canvas {
   color: #e0e0e0;
 }
 
+#chat-messages .msg-sub {
+  color: #e07050;
+}
+
 #chat-messages .msg-system {
   color: #666;
   font-style: italic;
