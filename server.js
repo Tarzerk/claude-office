@@ -14,6 +14,7 @@ const CWD = process.cwd();
 let sessionId = crypto.randomUUID();
 let activeChild = null;
 let contextSent = false;
+let sessionStarted = false;
 
 // ── Static file server ──────────────────────────────────
 
@@ -77,7 +78,9 @@ function readFileContents(filePath) {
 
 function sendToClaude(message) {
   return new Promise((resolve, reject) => {
-    const args = ["-p", message, "--session-id", sessionId];
+    const args = sessionStarted
+    ? ["-p", message, "--resume", sessionId]
+    : ["-p", message, "--session-id", sessionId];
 
     const child = spawn("claude", args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -100,6 +103,7 @@ function sendToClaude(message) {
     child.on("close", (code) => {
       activeChild = null;
       if (code === 0) {
+        sessionStarted = true;
         resolve(output);
       } else {
         reject(new Error(errOutput || `claude exited with code ${code}`));
@@ -146,6 +150,7 @@ wss.on("connection", (ws) => {
       if (message === "/clear") {
         sessionId = crypto.randomUUID();
         contextSent = false;
+        sessionStarted = false;
         broadcast({ type: "cleared", session: sessionId.slice(0, 8) });
         return;
       }
